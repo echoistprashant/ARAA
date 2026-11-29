@@ -125,6 +125,7 @@ async def _execute_agent_run(run_id: str, task: str, user_role: str, session_id:
             "markdown_report": markdown,
             "audit_passed": audit.passed,
             "grounding_score": audit.grounding_score,
+            "audit_reason": audit.reason,
             "evidence": [ev.model_dump() for ev in final_state.evidence],
         })
 

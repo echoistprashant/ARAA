@@ -34,6 +34,45 @@ def test_verifier_all_grounded():
     assert len(result.unsupported_claims) == 0
 
 
+def test_verifier_zero_claims_fails():
+    """Verifies that reports with zero claims fail verification with 0.0 score and clear reason."""
+    verifier = Verifier()
+    report = StructuredReport(
+        title="Empty Report",
+        executive_summary="No empirical evidence was gathered.",
+        claims=[],
+        conclusion="No claims.",
+    )
+
+    result = verifier.verify(report, [])
+    assert result.passed is False
+    assert result.grounding_score == 0.0
+    assert result.total_claims == 0
+    assert result.reason == "No claims to verify"
+    assert "No claims to verify" in result.warnings
+
+
+def test_verifier_zero_evidence_fails():
+    """Verifies that reports with claims but zero evidence fail verification with 0.0 score."""
+    verifier = Verifier()
+    report = StructuredReport(
+        title="Unsupported Report",
+        executive_summary="Summary.",
+        claims=[
+            ReportClaim(
+                text="Some unsupported claim.",
+                evidence_ids=["ev_missing"],
+            )
+        ],
+        conclusion="Done.",
+    )
+
+    result = verifier.verify(report, [])
+    assert result.passed is False
+    assert result.grounding_score == 0.0
+    assert result.reason == "No empirical evidence to verify"
+
+
 def test_verifier_flags_hallucinated_evidence():
     """Verifies that referencing non-existent evidence IDs is caught and flagged."""
     verifier = Verifier()
