@@ -1,9 +1,10 @@
 import asyncio
 import logging
 import re
+import asyncio
 import uuid
 from typing import Any
-from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,8 @@ class RunSummaryResponse(BaseModel):
 
 async def _execute_agent_run(run_id: str, task: str, user_role: str, session_id: str = "default_session") -> None:
     """Background worker driving the agent run and publishing real-time events."""
+    state: RunState | None = None
+    final_state: RunState | None = None
     try:
         # 1. Setup LLM provider
         if settings.GEMINI_API_KEY:
@@ -140,10 +143,11 @@ async def _execute_agent_run(run_id: str, task: str, user_role: str, session_id:
     except Exception as e:
         logger.error("Error executing agent run '%s': %s", run_id, e, exc_info=True)
         # Preserve work already done: collected evidence and step count must not be discarded
+        src_state = final_state or state
         preserved_evidence = [
-            ev.model_dump() for ev in (getattr(final_state, "evidence", None) or getattr(state, "evidence", []))
+            ev.model_dump() for ev in (src_state.evidence if src_state else [])
         ]
-        preserved_steps = getattr(final_state, "step_count", getattr(state, "step_count", 0))
+        preserved_steps = src_state.step_count if src_state else 0
 
         clean_error = _format_clean_error(str(e))
         active_runs[run_id]["status"] = "failed"
@@ -153,10 +157,12 @@ async def _execute_agent_run(run_id: str, task: str, user_role: str, session_id:
         await event_broadcaster.publish(run_id, "failed", {"error": clean_error, "step_count": preserved_steps})
 
 
+_running_tasks: set[asyncio.Task[None]] = set()
+
+
 @router.post("", response_model=RunSummaryResponse)
 async def create_and_start_run(
     payload: CreateRunRequest,
-    background_tasks: BackgroundTasks,
     x_session_id: str | None = Header(None, alias="X-Session-ID"),
 ):
     """Creates and starts an autonomous research run in the background with session isolation."""
@@ -176,7 +182,9 @@ async def create_and_start_run(
         "evidence": [],
     }
 
-    background_tasks.add_task(_execute_agent_run, run_id, payload.task, payload.user_role, session_id)
+    bg_task = asyncio.create_task(_execute_agent_run(run_id, payload.task, payload.user_role, session_id))
+    _running_tasks.add(bg_task)
+    bg_task.add_done_callback(_running_tasks.discard)
 
     return RunSummaryResponse(
         run_id=run_id,

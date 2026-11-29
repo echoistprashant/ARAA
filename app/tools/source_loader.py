@@ -3,8 +3,6 @@ from pathlib import Path
 import re
 from typing import Any
 
-import pdfplumber
-
 
 _PAYWALL_OR_ERROR_PATTERNS = [
     re.compile(r"\b(subscribe to continue|subscription required|sign in to (read|continue|view)|log in to (read|continue|view))\b", re.IGNORECASE),
@@ -56,6 +54,11 @@ def load_source_file(file_path: str | Path) -> LoadedSource:
 
 def _extract_pdf(path: Path) -> LoadedSource:
     """Extracts per-page text from a PDF using pdfplumber."""
+    try:
+        import pdfplumber
+    except ImportError:
+        return LoadedSource(status="unavailable", reason="PDF parser not available")
+
     try:
         pages: list[dict[str, Any]] = []
         all_text_parts: list[str] = []

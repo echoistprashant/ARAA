@@ -1,6 +1,9 @@
 import pytest
 from fastapi.testclient import TestClient
+from app.api.v1 import runs as runs_mod
 from app.main import create_app
+
+_REAL_EXECUTE_AGENT_RUN = runs_mod._execute_agent_run
 
 
 @pytest.fixture(autouse=True)
@@ -96,3 +99,29 @@ def test_runs_session_isolation():
     assert history_a_after == []
     history_b_after = client.get("/api/v1/runs?session_id=sess_bob_456").json()
     assert "Secret Project B" in [r["task"] for r in history_b_after]
+
+
+def test_execute_agent_run_early_error_marks_failed(monkeypatch):
+    """Verifies an exception before RunState creation marks the run failed instead of stuck queued."""
+    import asyncio
+
+    # Force get_default_registry to raise before RunState is created
+    def boom():
+        raise RuntimeError("Simulated startup failure")
+    monkeypatch.setattr(runs_mod, "get_default_registry", boom)
+
+    run_id = "run_early_err_test"
+    runs_mod.active_runs[run_id] = {
+        "run_id": run_id,
+        "session_id": "sess_test",
+        "task": "test",
+        "status": "queued",
+        "step_count": 0,
+        "evidence": [],
+    }
+    try:
+        asyncio.run(_REAL_EXECUTE_AGENT_RUN(run_id, "test", "researcher", "sess_test"))
+        assert runs_mod.active_runs[run_id]["status"] == "failed"
+        assert "Simulated startup failure" in runs_mod.active_runs[run_id]["error"]
+    finally:
+        runs_mod.active_runs.pop(run_id, None)
