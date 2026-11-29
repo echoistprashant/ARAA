@@ -257,6 +257,16 @@ GET /health
 
 ---
 
+## Citation audit: source availability
+
+When a cited source cannot be read—such as an empty file, a scanned PDF without a text layer, a corrupted file, or an error/paywall page—ARAA marks the claim as **source unavailable** (with the reason) rather than falsely marking it verified or unsupported. Unavailable sources are excluded from the grounding score so you can distinguish an uncheckable source from a failed check. Verified claims display the exact supporting passage and page number (when available) directly below the claim.
+
+See the side-by-side comparison in [demo_output/empty_pdf_test_both.png](demo_output/empty_pdf_test_both.png):
+
+![Citation audit comparison: empty PDF vs. restored PDF](demo_output/empty_pdf_test_both.png)
+
+---
+
 ## Repository Structure
 
 ```
