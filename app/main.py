@@ -96,6 +96,7 @@ def create_app() -> FastAPI:
         return HTMLResponse("Not Found", status_code=404)
 
     @app.get("/logo.png", include_in_schema=False)
+    @app.get("/favicon.ico", include_in_schema=False)
     async def serve_logo():
         file = static_dir / "logo.png"
         if file.exists():
