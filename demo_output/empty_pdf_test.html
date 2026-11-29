@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ARAA Citation Audit — Empty PDF vs. Restored PDF</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #ffffff;
+      --surface-subtle: #f8fafc;
+      --border: #e2e8f0;
+      --ink: #0f172a;
+      --ink-2: #334155;
+      --muted: #64748b;
+      --ok-bg: #ecfdf5;
+      --ok-border: #a7f3d0;
+      --ok-ink: #065f46;
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+      --warn-ink: #92400e;
+      --bad-bg: #fef2f2;
+      --bad-border: #fecaca;
+      --bad-ink: #991b1b;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 32px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-size: 14px;
+      line-height: 1.6;
+    }
+
+    .page-header {
+      max-width: 1320px;
+      margin: 0 auto 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .page-header h1 {
+      margin: 0 0 4px;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .page-header p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .grid {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+      align-items: start;
+    }
+
+    .run-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    }
+
+    .run-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 20px;
+      background: var(--surface-subtle);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .run-label {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 9999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .pill-unavail {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-ink);
+    }
+
+    .pill-ok {
+      background: var(--ok-bg);
+      border: 1px solid var(--ok-border);
+      color: var(--ok-ink);
+    }
+
+    .run-body {
+      padding: 20px 22px;
+    }
+
+    .run-body h2.report-title {
+      margin: 0 0 14px;
+      font-size: 18px;
+      font-weight: 700;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+
+    .run-body h3 {
+      margin: 16px 0 6px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .run-body p {
+      margin: 0 0 10px;
+      color: var(--ink-2);
+    }
+
+    .audit-box {
+      padding: 10px 14px;
+      border-radius: 8px;
+      margin: 12px 0;
+      font-size: 13px;
+    }
+
+    .audit-box.is-warn {
+      background: var(--warn-bg);
+      border-left: 3px solid #d97706;
+      color: var(--warn-ink);
+    }
+
+    .audit-box.is-ok {
+      background: var(--ok-bg);
+      border-left: 3px solid #059669;
+      color: var(--ok-ink);
+    }
+
+    .audit-box ul {
+      margin: 6px 0 0 18px;
+      padding: 0;
+    }
+
+    .claim-list {
+      margin: 8px 0 12px;
+      padding-left: 20px;
+    }
+
+    .claim-list li {
+      margin-bottom: 8px;
+      color: var(--ink-2);
+    }
+
+    .status-inline {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-ink);
+    }
+
+    .evidence-quote {
+      margin: 8px 0 0;
+      padding: 8px 12px;
+      background: var(--surface-subtle);
+      border-left: 3px solid #2563eb;
+      border-radius: 0 6px 6px 0;
+      color: var(--ink-2);
+      font-size: 13px;
+    }
+
+    hr {
+      border: none;
+      border-top: 1px solid var(--border);
+      margin: 18px 0 14px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+      margin-top: 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--surface-subtle);
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: #f1f5f9;
+      color: var(--ink);
+    }
+
+    code.is-unavail {
+      background: var(--warn-bg);
+      color: var(--warn-ink);
+    }
+
+    code.is-trusted {
+      background: var(--ok-bg);
+      color: var(--ok-ink);
+    }
+
+    @media (max-width: 960px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="page-header">
+    <h1>ARAA Citation Audit — Empty PDF vs. Restored PDF</h1>
+    <p>Same claim, same cited file (<code>supreme_court_brief.pdf</code>): comparing 0-byte empty source vs. restored text layer.</p>
+  </header>
+
+  <main class="grid">
+    <!-- RUN 1 -->
+    <section id="run1-card" class="run-card">
+      <div class="run-banner">
+        <span class="run-label">Run 1: empty PDF</span>
+        <span class="pill pill-unavail">&#9888; source_unavailable</span>
+      </div>
+      <div class="run-body">
+        <h2 class="report-title">Chevron Deference Audit</h2>
+        <h3>Executive Summary</h3>
+        <p>Audit of Loper Bright ruling.</p>
+
+        <div class="audit-box is-warn">
+          <strong>Audit Status:</strong> UNVERIFIED &nbsp;|&nbsp; <strong>Grounding Score:</strong> N/A (1 claim source unavailable)
+          <ul>
+            <li><em>Notice:</em> Source unavailable for claim (file is empty).</li>
+          </ul>
+        </div>
+
+        <h3>Key Findings &amp; Empirical Claims</h3>
+        <ol class="claim-list">
+          <li>
+            The Supreme Court overruled Chevron deference in Loper Bright in 2024. [1] —
+            <span class="status-inline">source unavailable (file is empty)</span>
+          </li>
+        </ol>
+
+        <h3>Conclusion</h3>
+        <p>Done.</p>
+
+        <hr />
+        <h3>References &amp; Evidence Inventory</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Source URL / Tool</th>
+              <th>Trust Level</th>
+              <th>Verified Excerpt</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>[1]</td>
+              <td>supreme_court_brief.pdf</td>
+              <td><code class="is-unavail">unavailable</code></td>
+              <td>source unavailable: file is empty</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- RUN 2 -->
+    <section id="run2-card" class="run-card">
+      <div class="run-banner">
+        <span class="run-label">Run 2: text restored</span>
+        <span class="pill pill-ok">&#10003; verified</span>
+      </div>
+      <div class="run-body">
+        <h2 class="report-title">Chevron Deference Audit</h2>
+        <h3>Executive Summary</h3>
+        <p>Audit of Loper Bright ruling.</p>
+
+        <div class="audit-box is-ok">
+          <strong>Audit Status:</strong> VERIFIED &nbsp;|&nbsp; <strong>Grounding Score:</strong> 100%
+        </div>
+
+        <h3>Key Findings &amp; Empirical Claims</h3>
+        <ol class="claim-list">
+          <li>
+            The Supreme Court overruled Chevron deference in Loper Bright in 2024. [1]
+            <div class="evidence-quote">
+              <strong>Evidence (Page 1):</strong> "In 2024, the Supreme Court overruled Chevron deference in Loper Bright v. Raimondo."
+            </div>
+          </li>
+        </ol>
+
+        <h3>Conclusion</h3>
+        <p>Done.</p>
+
+        <hr />
+        <h3>References &amp; Evidence Inventory</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Source URL / Tool</th>
+              <th>Trust Level</th>
+              <th>Verified Excerpt</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>[1]</td>
+              <td>supreme_court_brief.pdf</td>
+              <td><code class="is-trusted">trusted</code></td>
+              <td>"In 2024, the Supreme Court overruled Chevron deference in Loper Bright v. Raimondo."</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
