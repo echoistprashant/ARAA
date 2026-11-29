@@ -94,9 +94,14 @@ class ClaimVerificationStatus(BaseModel):
     """Detailed verification record for an individual report claim."""
     claim_text: str
     is_grounded: bool
+    status: Literal["verified", "unsupported", "source_unavailable"] = "unsupported"
     evidence_ids: list[str]
-    trust_level: str  # "trusted", "untrusted", "missing", or "temporal_conflict"
+    trust_level: str  # "trusted", "untrusted", "missing", "unavailable", or "temporal_conflict"
     notes: str
+    unavailable_reason: str | None = None
+    supporting_passage: str | None = None
+    page_number: int | None = None
+    section: str | None = None
     temporal_validity: Literal["valid", "superseded_version", "date_mismatch", "unspecified"] = "unspecified"
 
 
@@ -104,10 +109,12 @@ class VerificationResult(BaseModel):
     """Holistic verification audit of a synthesized research report."""
     total_claims: int
     grounded_claims_count: int
-    grounding_score: float  # 0.0 to 1.0
+    grounding_score: float | None = None  # 0.0 to 1.0, or None when no checkable claims exist
     passed: bool
+    reason: str | None = None
     claim_details: list[ClaimVerificationStatus] = Field(default_factory=list)
     unsupported_claims: list[str] = Field(default_factory=list)
+    source_unavailable_claims: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     temporal_conflicts_count: int = 0
 
@@ -125,6 +132,81 @@ class Verifier:
     def _extract_years(self, text: str) -> set[int]:
         """Extracts 4-digit calendar years from text."""
         return {int(y) for y in YEAR_PATTERN.findall(text)}
+
+    @staticmethod
+    def _find_supporting_passage(
+        claim_text: str,
+        evidence_items: list[EvidenceItem],
+    ) -> tuple[str | None, int | None, str | None]:
+        """Finds the exact passage (and page/section if available) supporting a claim."""
+        stopwords = {
+            "the", "and", "for", "with", "that", "this", "from", "are", "was", "were",
+            "has", "have", "had", "been", "being", "into", "about", "what", "which",
+            "when", "where", "who", "how", "now", "all", "its", "their", "they",
+        }
+        claim_tokens = {
+            t for t in re.findall(r"[a-z0-9]{2,}", claim_text.lower()) if t not in stopwords
+        }
+        if not claim_tokens:
+            claim_tokens = set(re.findall(r"[a-z0-9]+", claim_text.lower()))
+
+        best_score = 0.0
+        best_passage: str | None = None
+        best_page: int | None = None
+        best_section: str | None = None
+
+        for ev in evidence_items:
+            chunks: list[tuple[int | None, str]] = []
+            if ev.pages:
+                for p in ev.pages:
+                    p_num = p.get("page")
+                    p_text = (p.get("text") or "").strip()
+                    if p_text:
+                        chunks.append((p_num, p_text))
+            elif ev.excerpt and ev.excerpt.strip():
+                chunks.append((None, ev.excerpt.strip()))
+
+            for page_num, block_text in chunks:
+                current_section: str | None = None
+                for raw_line in block_text.splitlines():
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    heading_match = re.match(r"^#{1,6}\s+(.+)$", line)
+                    if heading_match:
+                        current_section = heading_match.group(1).strip()
+                        continue
+                    sec_match = re.match(r"^(Section\s+[A-Za-z0-9.]+[:\s-].+)$", line, re.IGNORECASE)
+                    if sec_match and len(line) < 100:
+                        current_section = sec_match.group(1).strip()
+
+                    # Split paragraph/line into sentence-level candidate passages, protecting abbreviations
+                    protected_line = re.sub(
+                        r"\b(v|vs|U\.S|No|Inc|Corp|Ltd|Co|Dr|Mr|Mrs|Ms|Prof|Jr|Sr|et al|e\.g|i\.e|Fig|Sec|Art)\.",
+                        lambda m: m.group(0)[:-1] + "\x00",
+                        line,
+                        flags=re.IGNORECASE,
+                    )
+                    sentences = [
+                        s.replace("\x00", ".").strip()
+                        for s in re.split(r"(?<=[.!?])\s+", protected_line)
+                        if s.strip()
+                    ]
+                    for sent in sentences:
+                        sent_tokens = set(re.findall(r"[a-z0-9]{2,}", sent.lower()))
+                        shared = claim_tokens & sent_tokens
+                        if not shared:
+                            continue
+                        score = len(shared) / max(1, len(claim_tokens))
+                        if score > best_score:
+                            best_score = score
+                            best_passage = sent
+                            best_page = page_num
+                            best_section = current_section
+
+        if best_passage and best_score >= 0.2:
+            return best_passage, best_page, best_section
+        return None, None, None
 
     def _build_supersession_graph(self, evidence: list[EvidenceItem]) -> dict[str, str]:
         """Builds a mapping of superseded_evidence_id -> superseding_evidence_id.
@@ -188,10 +270,12 @@ class Verifier:
         evidence_map = {ev.id: ev for ev in evidence}
         details: list[ClaimVerificationStatus] = []
         unsupported: list[str] = []
+        source_unavailable_claims: list[str] = []
         warnings: list[str] = []
 
-        # Build supersession/temporal precedence graph
-        superseded_map = self._build_supersession_graph(evidence)
+        # Build supersession/temporal precedence graph (only over available evidence)
+        available_for_graph = [ev for ev in evidence if ev.source_status == "ok" and ev.excerpt.strip()]
+        superseded_map = self._build_supersession_graph(available_for_graph)
 
         report_header_text = f"{report.title} {report.executive_summary}".lower()
         report_header_years = self._extract_years(report_header_text)
@@ -213,6 +297,7 @@ class Verifier:
                     ClaimVerificationStatus(
                         claim_text=claim.text,
                         is_grounded=False,
+                        status="unsupported",
                         evidence_ids=claim.evidence_ids,
                         trust_level="missing",
                         notes="No supporting empirical evidence found in run history.",
@@ -221,6 +306,31 @@ class Verifier:
                 )
                 unsupported.append(claim.text)
                 continue
+
+            # 1b. Check source availability (empty file, no text layer, corrupted, paywall/error)
+            available_evs = [ev for ev in valid_evs if ev.source_status == "ok" and ev.excerpt.strip()]
+            unavailable_evs = [ev for ev in valid_evs if ev not in available_evs]
+            if not available_evs:
+                reason = unavailable_evs[0].unavailable_reason or "source content is empty or unreadable"
+                details.append(
+                    ClaimVerificationStatus(
+                        claim_text=claim.text,
+                        is_grounded=False,
+                        status="source_unavailable",
+                        evidence_ids=claim.evidence_ids,
+                        trust_level="unavailable",
+                        unavailable_reason=reason,
+                        notes=f"Source unavailable: {reason}.",
+                        temporal_validity="unspecified",
+                    )
+                )
+                source_unavailable_claims.append(claim.text)
+                warn = f"Source unavailable for claim ({reason})."
+                if warn not in warnings:
+                    warnings.append(warn)
+                continue
+
+            valid_evs = available_evs
 
             # 2. Check source trust levels
             untrusted_evs = [ev for ev in valid_evs if ev.trust_level == "untrusted"]
@@ -244,6 +354,7 @@ class Verifier:
                     ClaimVerificationStatus(
                         claim_text=claim.text,
                         is_grounded=False,
+                        status="unsupported",
                         evidence_ids=claim.evidence_ids,
                         trust_level="missing",
                         notes=f"Cited evidence has insufficient factual overlap ({overlap_ratio:.0%}).",
@@ -376,13 +487,32 @@ class Verifier:
                     continue
                 else:
                     # Valid historical attribution or claim accurately stating the reversal
+                    passage, page_num, section_name = self._find_supporting_passage(claim.text, valid_evs)
+                    if not passage:
+                        details.append(
+                            ClaimVerificationStatus(
+                                claim_text=claim.text,
+                                is_grounded=False,
+                                status="unsupported",
+                                evidence_ids=claim.evidence_ids,
+                                trust_level="missing",
+                                notes="No specific supporting passage could be isolated in cited evidence.",
+                                temporal_validity="unspecified",
+                            )
+                        )
+                        unsupported.append(claim.text)
+                        continue
                     grounded_count += 1
                     details.append(
                         ClaimVerificationStatus(
                             claim_text=claim.text,
                             is_grounded=True,
+                            status="verified",
                             evidence_ids=claim.evidence_ids,
                             trust_level="untrusted" if untrusted_evs else "trusted",
+                            supporting_passage=passage,
+                            page_number=page_num,
+                            section=section_name,
                             notes=f"Grounded claim accurately citing evidence in proper temporal context. Lexical overlap: {overlap_ratio:.0%}",
                             temporal_validity="valid",
                         )
@@ -401,29 +531,76 @@ class Verifier:
                 if warn not in warnings:
                     warnings.append(warn)
 
+            passage, page_num, section_name = self._find_supporting_passage(claim.text, valid_evs)
+            if not passage:
+                details.append(
+                    ClaimVerificationStatus(
+                        claim_text=claim.text,
+                        is_grounded=False,
+                        status="unsupported",
+                        evidence_ids=claim.evidence_ids,
+                        trust_level="missing",
+                        notes="No specific supporting passage could be isolated in cited evidence.",
+                        temporal_validity="unspecified",
+                    )
+                )
+                unsupported.append(claim.text)
+                continue
+
             grounded_count += 1
             details.append(
                 ClaimVerificationStatus(
                     claim_text=claim.text,
                     is_grounded=True,
+                    status="verified",
                     evidence_ids=claim.evidence_ids,
                     trust_level="untrusted" if untrusted_evs else "trusted",
+                    supporting_passage=passage,
+                    page_number=page_num,
+                    section=section_name,
                     notes=f"Grounded with {len(valid_evs)} citation(s). Lexical overlap: {overlap_ratio:.0%}",
                     temporal_validity=temporal_validity,
                 )
             )
 
         total_claims = len(report.claims)
-        grounding_score = (grounded_count / total_claims) if total_claims > 0 else 1.0
-        passed = (grounding_score >= self.min_grounding_score) and (len(unsupported) == 0)
+        if total_claims == 0 or not evidence:
+            reason = "No claims to verify" if total_claims == 0 else "No empirical evidence to verify"
+            if reason not in warnings:
+                warnings.append(reason)
+            return VerificationResult(
+                total_claims=total_claims,
+                grounded_claims_count=0,
+                grounding_score=0.0,
+                passed=False,
+                reason=reason,
+                claim_details=details,
+                unsupported_claims=unsupported,
+                source_unavailable_claims=source_unavailable_claims,
+                warnings=warnings,
+                temporal_conflicts_count=temporal_conflicts_count,
+            )
+
+        checkable_claims = total_claims - len(source_unavailable_claims)
+        if checkable_claims == 0:
+            grounding_score: float | None = None
+            passed = False
+        else:
+            grounding_score = round(grounded_count / checkable_claims, 2)
+            passed = (
+                (grounding_score >= self.min_grounding_score)
+                and (len(unsupported) == 0)
+                and (len(source_unavailable_claims) == 0)
+            )
 
         return VerificationResult(
             total_claims=total_claims,
             grounded_claims_count=grounded_count,
-            grounding_score=round(grounding_score, 2),
+            grounding_score=grounding_score,
             passed=passed,
             claim_details=details,
             unsupported_claims=unsupported,
+            source_unavailable_claims=source_unavailable_claims,
             warnings=warnings,
             temporal_conflicts_count=temporal_conflicts_count,
         )

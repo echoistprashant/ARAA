@@ -6,7 +6,9 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, Field
 
+from app.core.config import settings
 from app.tools.base import RiskLevel, ToolContext, ToolError, ToolResult
+from app.tools.source_loader import check_web_content_availability
 
 
 class FetchUrlInput(BaseModel):
@@ -110,6 +112,16 @@ class FetchUrlTool:
                 )
 
             cleaned_text = self._clean_html(resp.text)
+            availability = check_web_content_availability(resp.status_code, cleaned_text)
+            if availability.status == "unavailable":
+                return ToolResult(
+                    status="failed",
+                    content=f"Source unavailable for '{args.url}': {availability.reason}.",
+                    citations=[{"source_url": args.url, "source_status": "unavailable", "unavailable_reason": availability.reason}],
+                    trust_level="untrusted",
+                    cost_usd=0.0,
+                )
+
             truncated = len(cleaned_text) > args.max_length_chars
             final_content = cleaned_text[: args.max_length_chars]
 

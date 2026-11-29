@@ -2481,15 +2481,26 @@
       const badgeIcon = document.getElementById('groundingBadgeIcon');
       const badgeText = document.getElementById('groundingBadgeText');
       if (data.grounding_score !== null && data.grounding_score !== undefined) {
-        const isVerified = Boolean(data.audit_passed) && data.grounding_score >= 0.8;
+        const hasNoEvidence = !data.evidence || data.evidence.length === 0 || Boolean(data.audit_reason && /no (claims|.*evidence)/i.test(data.audit_reason));
+        const isVerified = Boolean(data.audit_passed) && !hasNoEvidence && data.grounding_score >= 0.8;
         badge.classList.remove('hidden', 'is-unverified', 'is-failed');
         if (isVerified) {
           badgeIcon.innerHTML = '<polyline points="20 6 9 17 4 12"></polyline>';
+          badgeText.innerText = `Audit: Verified (${Math.round(data.grounding_score * 100)}% Grounded)`;
+        } else if (hasNoEvidence) {
+          badge.classList.add('is-failed');
+          badgeIcon.innerHTML = '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line>';
+          badgeText.innerText = 'Audit: Not verified – no evidence';
         } else {
           badge.classList.add(data.grounding_score < 0.5 ? 'is-failed' : 'is-unverified');
           badgeIcon.innerHTML = '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line>';
+          badgeText.innerText = `Audit: Unverified (${Math.round(data.grounding_score * 100)}% Grounded)`;
         }
-        badgeText.innerText = `Audit: ${isVerified ? 'Verified' : 'Unverified'} (${Math.round(data.grounding_score * 100)}% Grounded)`;
+      } else if (data.audit_passed === false) {
+        badge.classList.remove('hidden', 'is-unverified');
+        badge.classList.add('is-failed');
+        badgeIcon.innerHTML = '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line>';
+        badgeText.innerText = 'Audit: Not verified – source unavailable';
       } else {
         badge.classList.add('hidden');
         badge.classList.remove('is-unverified', 'is-failed');

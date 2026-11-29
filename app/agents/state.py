@@ -31,6 +31,9 @@ class EvidenceItem(BaseModel):
     query: str | None = None
     trust_level: Literal["trusted", "untrusted"] = "untrusted"
     collected_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    source_status: Literal["ok", "unavailable"] = "ok"
+    unavailable_reason: str | None = None
+    pages: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class PlanStep(BaseModel):

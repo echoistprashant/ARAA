@@ -1,3 +1,4 @@
+from pathlib import PurePosixPath, PureWindowsPath
 import re
 
 from app.agents.state import EvidenceItem
@@ -7,6 +8,37 @@ from app.agents.verifier import VerificationResult
 
 class ReportExporter:
     """Formats structured research reports and verification audits into clean, citable Markdown."""
+
+    @staticmethod
+    def _format_source_display(source_url: str | None, tool_name: str) -> str:
+        """Formats a source URL or local file path (showing only the basename for local files)."""
+        if not source_url:
+            return f"`{tool_name}`"
+        if source_url.startswith(("http://", "https://")):
+            return source_url
+        if "\\" in source_url or (len(source_url) >= 2 and source_url[1] == ":"):
+            return PureWindowsPath(source_url).name or source_url
+        return PurePosixPath(source_url).name or source_url
+
+    @staticmethod
+    def _format_audit_line(verification: VerificationResult) -> str:
+        """Formats the Audit Status / Grounding Score summary line."""
+        status_badge = "VERIFIED" if verification.passed else "UNVERIFIED"
+        unavail_count = len(verification.source_unavailable_claims)
+        if verification.grounding_score is None:
+            noun = "claim" if unavail_count == 1 else "claims"
+            return (
+                f"> **Audit Status:** {status_badge} | "
+                f"**Grounding Score:** N/A ({unavail_count} {noun} source unavailable)"
+            )
+        if unavail_count > 0:
+            return (
+                f"> **Audit Status:** {status_badge} | "
+                f"**Grounding Score:** {verification.grounding_score:.0%} "
+                f"({verification.grounded_claims_count} verified, "
+                f"{len(verification.unsupported_claims)} unsupported, {unavail_count} unavailable)"
+            )
+        return f"> **Audit Status:** {status_badge} | **Grounding Score:** {verification.grounding_score:.0%}"
 
     @staticmethod
     def _sanitize_excerpt(text: str | None) -> str:
@@ -141,11 +173,10 @@ class ReportExporter:
                 "",
             ]
             if verification:
-                status_badge = "VERIFIED" if verification.passed else "UNVERIFIED"
                 lines.extend([
                     "---",
                     "## Empirical Verification & Grounding Audit",
-                    f"> **Audit Status:** {status_badge} | **Grounding Score:** {verification.grounding_score:.0%}",
+                    ReportExporter._format_audit_line(verification),
                 ])
                 if verification.warnings:
                     for w in verification.warnings:
@@ -161,9 +192,8 @@ class ReportExporter:
 
             # Audit Summary Badge
             if verification:
-                status_badge = "VERIFIED" if verification.passed else "UNVERIFIED"
                 lines.extend([
-                    f"> **Audit Status:** {status_badge} | **Grounding Score:** {verification.grounding_score:.0%}",
+                    ReportExporter._format_audit_line(verification),
                 ])
                 if verification.warnings:
                     for w in verification.warnings:
@@ -175,12 +205,31 @@ class ReportExporter:
             if not report.claims:
                 lines.append("No empirical claims collected.")
             else:
+                detail_by_idx = (
+                    verification.claim_details
+                    if verification and len(verification.claim_details) == len(report.claims)
+                    else []
+                )
                 for idx, claim in enumerate(report.claims, start=1):
-                    if claim.evidence_ids:
+                    detail = detail_by_idx[idx - 1] if detail_by_idx else None
+                    if detail and detail.status == "source_unavailable":
+                        reason = detail.unavailable_reason or "unreadable source"
+                        cites = "".join(f"[{get_citation_num(eid)}]" for eid in claim.evidence_ids if eid in evidence_map)
+                        cite_part = f" {cites}" if cites else ""
+                        lines.append(f"{idx}. {claim.text}{cite_part} — **source unavailable** ({reason})")
+                    elif claim.evidence_ids:
                         valid_ids = [eid for eid in claim.evidence_ids if eid in evidence_map]
                         if valid_ids:
                             cites = "".join(f"[{get_citation_num(eid)}]" for eid in valid_ids)
                             lines.append(f"{idx}. {claim.text} {cites}")
+                            if detail and detail.status == "verified" and detail.supporting_passage:
+                                loc_parts = []
+                                if detail.page_number is not None:
+                                    loc_parts.append(f"Page {detail.page_number}")
+                                if detail.section:
+                                    loc_parts.append(detail.section)
+                                loc_str = f" ({', '.join(loc_parts)})" if loc_parts else ""
+                                lines.append(f"   > Evidence{loc_str}: \"{detail.supporting_passage}\"")
                         else:
                             lines.append(f"{idx}. {claim.text} **[UNVERIFIED - Missing Evidence]**")
                     else:
@@ -211,9 +260,16 @@ class ReportExporter:
             ])
             for idx, ev in enumerate(sources_to_render, start=1):
                 num = citation_index.get(ev.id, idx)
-                source_display = ev.source_url if ev.source_url else f"`{ev.tool_name}`"
-                clean_excerpt = ReportExporter._sanitize_excerpt(ev.excerpt)[:150].replace("|", "/")
-                lines.append(f"| [{num}] | {source_display} | `{ev.trust_level}` | \"{clean_excerpt}\" |")
+                source_display = ReportExporter._format_source_display(ev.source_url, ev.tool_name)
+                if ev.source_status == "unavailable":
+                    trust_display = "`unavailable`"
+                    reason_text = ev.unavailable_reason or "source unreadable"
+                    excerpt_display = f"source unavailable: {reason_text}"
+                else:
+                    trust_display = f"`{ev.trust_level}`"
+                    clean_excerpt = ReportExporter._sanitize_excerpt(ev.excerpt)[:150].replace("|", "/")
+                    excerpt_display = f"\"{clean_excerpt}\""
+                lines.append(f"| [{num}] | {source_display} | {trust_display} | {excerpt_display} |")
             lines.append("")
 
         return "\n".join(lines)
